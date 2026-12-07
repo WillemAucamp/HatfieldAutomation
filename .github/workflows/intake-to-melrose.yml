@@ -20,10 +20,12 @@ on:
         default: full
       maxIntakeRows:
         description: "Max unprocessed Form rows to enrich this run. Default 5. Use 0 only if you intend to process the whole backlog."
+        type: string
         required: false
         default: "5"
       rowFilter:
         description: "load-only: automation sheet row numbers (comma-separated). Leave blank for every empty Status row."
+        type: string
         required: false
         default: ""
       dryRun:
