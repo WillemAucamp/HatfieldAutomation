@@ -5,7 +5,9 @@ on:
     inputs:
       rowFilter:
         description: 'Row numbers to process (comma-separated, leave blank for all)'
+        type: string
         required: false
+        default: ""
       dryRun:
         description: 'Dry run only?'
         type: boolean
