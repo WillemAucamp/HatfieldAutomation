@@ -8,7 +8,10 @@ export async function runSection5(ctx: FillContext): Promise<void> {
   const { page, form, config } = ctx;
   const data = ctx.applicant;
 
-  await waitForSelectorVisible(form, '[id="txtTelephonePayment"], [id="ddlBank"]');
+  await waitForSelectorVisible(
+    form,
+    '[id="txtTelephonePayment"], [id="ddlBank"], [name="finTelephonePayments"], input[name="telephonePayments"], app-select[name="clientBank"]'
+  );
   await screenshotSection(page, form, ctx.screenshotDir, SECTION, "before", config);
 
   await fillField(ctx, {
@@ -17,7 +20,7 @@ export async function runSection5(ctx: FillContext): Promise<void> {
     labels: ["Telephone payment", "Telephone", "Phone payment"],
     role: "textbox",
     type: "text",
-    names: ["telephonePayments"],
+    names: ["finTelephonePayments", "telephonePayments"],
     ids: ["txtTelephonePayment"],
   }, data.telephoneExpense);
 
@@ -27,7 +30,7 @@ export async function runSection5(ctx: FillContext): Promise<void> {
     labels: ["Transport costs", "Transport", "Travel costs"],
     role: "textbox",
     type: "text",
-    names: ["transportCosts"],
+    names: ["finTransportCosts", "transportCosts"],
     ids: ["txtTransportCosts"],
   }, data.transportExpense);
 
@@ -38,7 +41,7 @@ export async function runSection5(ctx: FillContext): Promise<void> {
     synonyms: ["Food", "Entertainment"],
     role: "textbox",
     type: "text",
-    names: ["foodEntertainmentCosts"],
+    names: ["finFoodEntertainmentCosts", "foodEntertainmentCosts"],
     ids: ["txtFoodEntertainmentCosts"],
   }, data.foodExpense);
 
@@ -51,6 +54,8 @@ export async function runSection5(ctx: FillContext): Promise<void> {
     names: ["clientBank"],
     ids: ["ddlBank"],
   }, data.bank);
+
+  await new Promise((resolve) => setTimeout(resolve, 1200));
 
   await fillField(ctx, {
     name: "Account type",

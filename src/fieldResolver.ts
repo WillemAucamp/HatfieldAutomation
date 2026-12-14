@@ -2,6 +2,7 @@ import Fuse from "fuse.js";
 import type { Frame, Locator, Page } from "playwright";
 import type { ApplicantRecord, AppConfig, FieldStrategy, FieldWarning } from "./types.js";
 import { matchSelectOption, type FormScope } from "./formUtils.js";
+import { pickSelectOption } from "./selectMatch.js";
 import { formatDateForForm, postalSearchNeedles, restorePostalCode, valuesMatch } from "./transforms.js";
 import { createWarning } from "./logger.js";
 import { randomDelay } from "./utils.js";
@@ -295,8 +296,12 @@ async function selectDropdownByText(
 ): Promise<void> {
   const choiceClicked = await locator
     .evaluate((el, answer) => {
-      const host = el as HTMLElement;
-      if (host.tagName.toLowerCase() !== "app-choice") return false;
+      const start = el as HTMLElement;
+      const host =
+        start.tagName.toLowerCase() === "app-choice"
+          ? start
+          : (start.closest("app-choice") as HTMLElement | null);
+      if (!host) return false;
       const buttons = [...host.querySelectorAll("button")];
       const match = buttons.find((button) =>
         new RegExp(`^${answer}$`, "i").test((button.textContent || "").trim())
@@ -320,27 +325,45 @@ async function selectDropdownByText(
     })
     .catch(() => false);
   if (customOpened) {
-    const pattern = new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    let option = form.getByRole("option", { name: pattern }).first();
-    try {
-      await option.waitFor({ state: "attached", timeout: 8000 });
-    } catch {
-      const available = await form
-        .getByRole("option")
+    const deadline = Date.now() + 8000;
+    let texts: string[] = [];
+    while (Date.now() < deadline && texts.length === 0) {
+      texts = await form
+        .locator("[role='option']")
+        .filter({ visible: true })
         .allInnerTexts()
-        .then((texts) => texts.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8))
+        .then((items) => items.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean))
         .catch(() => [] as string[]);
-      if (!fallbackToFirst) {
-        throw new Error(
-          `No option matching "${value}" in ${fieldName}.${
-            available.length ? ` Available: ${available.join(" | ")}.` : ""
-          }`
-        );
-      }
-      option = form.getByRole("option").nth(1);
+      if (texts.length === 0) await new Promise((resolve) => setTimeout(resolve, 200));
     }
+    const cheque = /cheque|current/i.test(value)
+      ? texts.find((text) => /cheque|current/i.test(text))
+      : undefined;
+    const match = cheque
+      ? { value: cheque, text: cheque }
+      : pickSelectOption(
+          texts.map((text) => ({ value: text, text })),
+          value
+        );
+    const label = match?.text || (fallbackToFirst ? texts.find((text) => !/^none$/i.test(text)) : undefined);
+    if (!label) {
+      throw new Error(
+        `No option matching "${value}" in ${fieldName}.${
+          texts.length ? ` Available: ${texts.slice(0, 8).join(" | ")}.` : ""
+        }`
+      );
+    }
+    const option = form
+      .locator("[role='option']")
+      .filter({ visible: true, hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") })
+      .first();
     const picked = ((await option.innerText().catch(() => value)) || value).replace(/\s+/g, " ").trim();
-    await option.evaluate((el) => (el as HTMLElement).click());
+    await option.evaluate((el) => {
+      const node = el as HTMLElement;
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    });
     console.log(`  [fieldResolver] Selected "${picked}" for ${fieldName}`);
     return;
   }
@@ -527,14 +550,28 @@ async function fillPostalCode(
       .filter({ has: target })
       .locator(".angucomplete-row")
       .first();
-    const modernRow = form.getByRole("option").filter({ hasText: new RegExp(codeDigits) }).first();
+    const listId = await target.getAttribute("aria-controls").catch(() => "");
+    const modernRow = listId
+      ? form.locator(`[id="${listId}"] li, [id="${listId}"] [role="option"]`).first()
+      : form.locator('[id^="ac-list"] li').first();
     const row = (await legacyRow.count().catch(() => 0)) > 0 ? legacyRow : modernRow;
     try {
-      await row.waitFor({ state: "visible", timeout: 8000 });
-      await row.evaluate((el) => (el as HTMLElement).click());
+      await row.waitFor({ state: "attached", timeout: 8000 });
+      await row.evaluate((el) => {
+        const node = el as HTMLElement;
+        for (const type of ["mousedown", "mouseup", "click"]) {
+          node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+        }
+      });
       await randomDelay(config);
-      const selected = (await target.inputValue().catch(() => "")).replace(/\D/g, "");
+      const raw = (await target.inputValue().catch(() => "")).trim();
+      const selected = raw.replace(/\D/g, "");
       const codeNeedle = needle === expectedCode || needle.startsWith(`${expectedCode} `);
+      // Typing the code alone leaves it in the box. A real pick adds the suburb.
+      if (raw.replace(/\s/g, "") === codeDigits) {
+        console.log(`  [fieldResolver] Postal "${needle}" stayed as the bare code — trying next term`);
+        continue;
+      }
       if (selected.length >= 4 && (selected.includes(codeDigits) || !codeNeedle)) {
         if (!selected.includes(codeDigits) && !codeNeedle) {
           console.log(
