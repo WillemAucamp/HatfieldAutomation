@@ -160,32 +160,51 @@ async function findByFuzzy(form: FormScope, target: FieldTarget): Promise<Locato
   return null;
 }
 
-async function firstVisibleOrAny(locator: Locator): Promise<Locator | null> {
-  if ((await locator.count()) === 0) return null;
-  const visible = locator.filter({ visible: true });
-  if ((await visible.count()) > 0) return visible.first();
-  return locator.first();
-}
-
 async function findBySemanticHints(form: FormScope, target: FieldTarget): Promise<Locator | null> {
-  for (const id of target.ids ?? []) {
-    const exact = await firstVisibleOrAny(byId(form, id));
-    if (exact) return exact;
-    const bySuffix = await firstVisibleOrAny(form.locator(`[id$="${id}"]`));
-    if (bySuffix) return bySuffix;
-    // Seriti prefixes numeric widget ids (e.g. 72_txtClientMaritalDate).
-    const byContains = await firstVisibleOrAny(form.locator(`[id*="${id}"]`));
-    if (byContains) return byContains;
-  }
-  for (const name of target.names ?? []) {
-    const byName = await firstVisibleOrAny(form.locator(`[name="${name}"]`));
-    if (byName) return byName;
-    const byNameSuffix = await firstVisibleOrAny(form.locator(`[name$="${name}"]`));
-    if (byNameSuffix) return byNameSuffix;
-    const byNameContains = await firstVisibleOrAny(form.locator(`[name*="${name}"]`));
-    if (byNameContains) return byNameContains;
-  }
-  return null;
+  const selector = await form.locator("body").evaluate(
+    (body, packed: { source: string; ids: string[]; names: string[] }) => {
+      const pick = new Function(`return (${packed.source})`)() as (
+        root: HTMLElement,
+        hints: { ids: string[]; names: string[] }
+      ) => string;
+      return pick(body as HTMLElement, { ids: packed.ids, names: packed.names });
+    },
+    {
+      ids: target.ids ?? [],
+      names: target.names ?? [],
+      source: `function pick(body, hints) {
+        var q = function (value) { return value.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\\\"'); };
+        var chosen = null;
+        for (var i = 0; i < hints.ids.length; i++) {
+          var exact = body.querySelector('[id="' + q(hints.ids[i]) + '"]');
+          if (exact) { chosen = exact; break; }
+        }
+        if (!chosen) {
+          for (var n = 0; n < hints.names.length; n++) {
+            var nodes = body.querySelectorAll('[name="' + q(hints.names[n]) + '"]');
+            var visible = null;
+            for (var k = 0; k < nodes.length; k++) {
+              var box = nodes[k].getBoundingClientRect();
+              if (box.width > 1 && box.height > 1) { visible = nodes[k]; break; }
+            }
+            if (visible || nodes[0]) { chosen = visible || nodes[0]; break; }
+          }
+        }
+        if (!chosen && hints.ids.length) {
+          for (var j = 0; j < hints.ids.length; j++) {
+            var suffix = body.querySelector('[id$="_' + q(hints.ids[j]) + '"]');
+            if (suffix) { chosen = suffix; break; }
+          }
+        }
+        if (!chosen) return "";
+        if (chosen.id) return '[id="' + q(chosen.id) + '"]';
+        var name = chosen.getAttribute("name");
+        return name ? '[name="' + q(name) + '"]' : "";
+      }`,
+    }
+  );
+  if (!selector) return null;
+  return form.locator(selector).first();
 }
 
 export async function resolveField(
@@ -198,9 +217,8 @@ export async function resolveField(
   // Stable name/id hints first when present — this form keeps every step in the DOM,
   // so walking all labels/roles on hidden steps is slow and noisy.
   if (hasSemantic) {
+    // Role and label scans walk every control still in the DOM from earlier steps.
     strategies.push({ name: "semantic", fn: () => findBySemanticHints(form, target) });
-    strategies.push({ name: "role", fn: () => findByRole(form, target) });
-    strategies.push({ name: "label", fn: () => findByLabel(form, target) });
   } else {
     strategies.push(
       { name: "role", fn: () => findByRole(form, target) },
@@ -277,10 +295,11 @@ async function typeInto(locator: Locator, value: string): Promise<void> {
 }
 
 async function fillTextInput(locator: Locator, value: string, _config: AppConfig): Promise<void> {
-  await locator.fill(value, { timeout: 10000 });
+  // locator.fill waits until Angular stops moving. This form never does.
   await locator.evaluate((el, val) => {
     const input = el as HTMLInputElement;
-    if (input.value !== val) input.value = val;
+    input.focus();
+    input.value = val;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }, value);
@@ -325,15 +344,26 @@ async function selectDropdownByText(
     })
     .catch(() => false);
   if (customOpened) {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 6000;
+    const openedAt = Date.now();
     let texts: string[] = [];
+    let retried = false;
     while (Date.now() < deadline && texts.length === 0) {
-      texts = await form
-        .locator("[role='option']")
-        .filter({ visible: true })
-        .allInnerTexts()
-        .then((items) => items.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean))
+      const shouldClick = !retried && Date.now() - openedAt > 800;
+      texts = await locator
+        .evaluate((el, shouldClick) => {
+          const button = el.querySelector("button.ds-select-trigger") as HTMLElement | null;
+          const open = [...document.querySelectorAll("[role='option']")].filter((option) => {
+            const rect = option.getBoundingClientRect();
+            return rect.width > 1 && rect.height > 1;
+          });
+          if (open.length === 0 && shouldClick) button?.click();
+          return open
+            .map((option) => (option.textContent || "").replace(/\s+/g, " ").trim())
+            .filter(Boolean);
+        }, shouldClick)
         .catch(() => [] as string[]);
+      if (shouldClick) retried = true;
       if (texts.length === 0) await new Promise((resolve) => setTimeout(resolve, 200));
     }
     const cheque = /cheque|current/i.test(value)
@@ -556,7 +586,7 @@ async function fillPostalCode(
       : form.locator('[id^="ac-list"] li').first();
     const row = (await legacyRow.count().catch(() => 0)) > 0 ? legacyRow : modernRow;
     try {
-      await row.waitFor({ state: "attached", timeout: 8000 });
+      await row.waitFor({ state: "attached", timeout: 2500 });
       await row.evaluate((el) => {
         const node = el as HTMLElement;
         for (const type of ["mousedown", "mouseup", "click"]) {
@@ -603,10 +633,12 @@ export async function fillField(
   const { locator, strategy } = await resolveField(form, target);
 
   if (!locator) {
-    const screenshotPath = `${screenshotDir}/missing-${target.name.replace(/\s+/g, "-")}.png`;
-    await form.locator("body").screenshot({ path: screenshotPath }).catch(async () => {
-      await page.screenshot({ path: screenshotPath, fullPage: true });
-    });
+    const screenshotPath = config.screenshots
+      ? `${screenshotDir}/missing-${target.name.replace(/\s+/g, "-")}.png`
+      : "";
+    if (screenshotPath) {
+      await page.screenshot({ path: screenshotPath }).catch(() => undefined);
+    }
     const warning = createWarning(
       target.name,
       target.section,

@@ -55,8 +55,6 @@ export async function runSection5(ctx: FillContext): Promise<void> {
     ids: ["ddlBank"],
   }, data.bank);
 
-  await new Promise((resolve) => setTimeout(resolve, 1200));
-
   await fillField(ctx, {
     name: "Account type",
     section: SECTION,

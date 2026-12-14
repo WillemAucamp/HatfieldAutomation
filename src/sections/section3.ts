@@ -66,7 +66,6 @@ export async function runSection3(ctx: FillContext): Promise<void> {
   }
 
   await fillInitials();
-
   const modernIdNumber = form
     .locator('[data-placeholder="ID/Passport Number"] input')
     .filter({ visible: true })
@@ -76,12 +75,24 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     await idType.evaluate((el) => {
       (el.querySelector("button.ds-select-trigger") as HTMLElement | null)?.click();
     });
-    const rsa = form.getByRole("option", { name: /rsa|sa id|id document|identity/i }).first();
-    const option = (await rsa.isVisible({ timeout: 2000 }).catch(() => false))
-      ? rsa
-      : form.getByRole("option").nth(1);
-    await option.evaluate((el) => (el as HTMLElement).click());
-    await modernIdNumber.fill(data.idNumber);
+    await form.locator("body").evaluate(() => {
+      const options = [...document.querySelectorAll("[role='option']")];
+      const hit =
+        options.find((option) => /rsa|sa id|id document|identity/i.test(option.textContent || "")) ||
+        options[1] ||
+        options[0];
+      if (!hit) return;
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    });
+    await modernIdNumber.evaluate((el, val) => {
+      const input = el as HTMLInputElement;
+      input.focus();
+      input.value = val;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, data.idNumber);
     await modernIdNumber.evaluate((el) => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -174,7 +185,6 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     names: ["clientPhysicalAddress"],
     ids: ["clientPhysicalAddress_value"],
   }, data.postalCode);
-
   const addressLine = await syncAddressFromPostal(form, "clientPhysicalAddress_value", data.addressLine1);
   await fillField(ctx, {
     name: "Address line 1",
@@ -186,10 +196,6 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     ids: ["clientPhysicalAddressTxtClientAddressLine1"],
   }, addressLine);
 
-  await waitForSelectorVisible(
-    form,
-    '[id*="txtClientPhysicalAddressDate"], input[placeholder="DD MMM YYYY"]'
-  );
   await fillField(ctx, {
     name: "Date started living here",
     section: SECTION,
@@ -214,7 +220,6 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     names: ["clientMaritalStatus"],
     ids: ["ddlClientMaritalStatus"],
   }, data.maritalStatus);
-
   // Anything except Single expands Marriage Type/Date + Spouse name/ID
   // (no spouse mobile on this Seriti build). ID Type is always RSA ID.
   if (requiresSpouse(data.maritalStatus)) {
