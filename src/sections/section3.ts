@@ -11,6 +11,82 @@ import {
 
 const SECTION = "section3";
 
+async function fillModernIdentity(
+  form: FillContext["form"],
+  which: "first" | "last",
+  idNumber: string
+): Promise<boolean> {
+  const target = await form.locator("body").evaluate(
+    (body, packed: { source: string; which: "first" | "last"; idNumber: string }) => {
+      const pick = new Function(`return (${packed.source})`)() as (
+        root: HTMLElement,
+        args: { which: "first" | "last"; idNumber: string }
+      ) => string;
+      return pick(body as HTMLElement, { which: packed.which, idNumber: packed.idNumber });
+    },
+    {
+      which,
+      idNumber,
+      source: `function pick(body, args) {
+        var shown = function (el) {
+          var rect = el.getBoundingClientRect();
+          return rect.width > 1 && rect.height > 1;
+        };
+        var inputs = [];
+        var all = body.querySelectorAll('[data-placeholder="ID/Passport Number"] input');
+        for (var i = 0; i < all.length; i++) if (shown(all[i])) inputs.push(all[i]);
+        if (!inputs.length) return "";
+        if (args.which === "last" && inputs.length < 2) return "";
+        var input = args.which === "first" ? inputs[0] : inputs[inputs.length - 1];
+        var node = input;
+        var button = null;
+        while (node) {
+          var idsHere = [];
+          var nested = node.querySelectorAll('[data-placeholder="ID/Passport Number"] input');
+          for (var n = 0; n < nested.length; n++) if (shown(nested[n])) idsHere.push(nested[n]);
+          if (idsHere.length === 1) {
+            button = node.querySelector("app-select:not([name]) button.ds-select-trigger");
+            if (button) break;
+          }
+          node = node.parentElement;
+        }
+        if (button) button.click();
+        input.dataset.hatfieldIdTarget = args.which;
+        return "ready";
+      }`,
+    }
+  );
+  if (!target) return false;
+
+  await form.locator("body").evaluate(() => {
+    const options = [...document.querySelectorAll("[role='option']")].filter((option) => {
+      const rect = option.getBoundingClientRect();
+      return rect.width > 1 && rect.height > 1;
+    });
+    const hit =
+      options.find((option) => /rsa|sa id|id document|identity/i.test(option.textContent || "")) ||
+      options[1] ||
+      options[0];
+    if (!hit) return;
+    for (const type of ["mousedown", "mouseup", "click"]) {
+      hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    }
+  });
+
+  await form.locator("body").evaluate((body, value) => {
+    const input = body.querySelector(
+      `[data-placeholder="ID/Passport Number"] input[data-hatfield-id-target]`
+    ) as HTMLInputElement | null;
+    if (!input) return;
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    delete input.dataset.hatfieldIdTarget;
+  }, idNumber);
+  return true;
+}
+
 export async function runSection3(ctx: FillContext): Promise<void> {
   const { page, form, config } = ctx;
   const data = ctx.applicant;
@@ -66,38 +142,8 @@ export async function runSection3(ctx: FillContext): Promise<void> {
   }
 
   await fillInitials();
-  const modernIdNumber = form
-    .locator('[data-placeholder="ID/Passport Number"] input')
-    .filter({ visible: true })
-    .first();
-  if (await modernIdNumber.isVisible().catch(() => false)) {
-    const idType = form.locator("app-select:not([name])").first();
-    await idType.evaluate((el) => {
-      (el.querySelector("button.ds-select-trigger") as HTMLElement | null)?.click();
-    });
-    await form.locator("body").evaluate(() => {
-      const options = [...document.querySelectorAll("[role='option']")];
-      const hit =
-        options.find((option) => /rsa|sa id|id document|identity/i.test(option.textContent || "")) ||
-        options[1] ||
-        options[0];
-      if (!hit) return;
-      for (const type of ["mousedown", "mouseup", "click"]) {
-        hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-      }
-    });
-    await modernIdNumber.evaluate((el, val) => {
-      const input = el as HTMLInputElement;
-      input.focus();
-      input.value = val;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    }, data.idNumber);
-    await modernIdNumber.evaluate((el) => {
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-  } else {
+  const modernApplicantId = await fillModernIdentity(form, "first", data.idNumber);
+  if (!modernApplicantId) {
   // Name entry recreates identity controls with a new numeric prefix (71_IdType → 72_IdType).
   await waitForSelectorVisible(form, '[id$="_IdType"], [id$="_IdNumber"]');
 
@@ -282,7 +328,14 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     }
 
     // Spouse identity uses the same *_IdType / *_IdNumber pattern as the applicant
-    // (e.g. 891_IdType). Applicant owns the first visible pair; spouse is the last.
+    // (e.g. 891_IdType). The new wizard uses a second ID/Passport block instead.
+    const modernSpouseId = data.spouseId
+      ? await fillModernIdentity(form, "last", data.spouseId)
+      : false;
+    if (modernSpouseId) {
+      console.log(`  [section3] Spouse ID number filled (${data.spouseId?.length ?? 0} digits)`);
+    }
+    if (!modernSpouseId) {
     await waitForSelectorVisible(form, '[id$="_IdType"]', 10000).catch(() => undefined);
     const idTypes = form.locator('[id$="_IdType"]').filter({ visible: true });
     const idNumbers = form.locator('[id$="_IdNumber"]').filter({ visible: true });
@@ -307,6 +360,7 @@ export async function runSection3(ctx: FillContext): Promise<void> {
         el.dispatchEvent(new Event("change", { bubbles: true }));
       }, data.spouseId);
       console.log(`  [section3] Spouse ID number filled (${data.spouseId.length} digits)`);
+    }
     }
   }
 
