@@ -501,6 +501,16 @@ async function resolveDateLocator(
   target: FieldTarget,
   fallback: Locator
 ): Promise<Locator> {
+  if (await fallback.isVisible().catch(() => false)) return fallback;
+
+  for (const label of target.labels) {
+    const byPlaceholder = form
+      .locator(`[data-placeholder="${label}" i] input, input[placeholder="${label}" i]`)
+      .filter({ visible: true })
+      .first();
+    if (await byPlaceholder.isVisible().catch(() => false)) return byPlaceholder;
+  }
+
   const modernDate = form.locator('input[placeholder="DD MMM YYYY"]').filter({ visible: true }).first();
   if (await modernDate.isVisible().catch(() => false)) return modernDate;
 
