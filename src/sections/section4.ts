@@ -1,14 +1,21 @@
 import type { FillContext } from "../fieldResolver.js";
 import { fillField } from "../fieldResolver.js";
 import { clickNextAndWait, screenshotSection, syncAddressFromPostal, waitForSelectorVisible, waitForSelectOptions } from "../formUtils.js";
+import type { FormScope } from "../formUtils.js";
 import { isSelfEmployed } from "../intake/seritiOptions.js";
+
+async function waitForVisibleSelectOptions(form: FormScope, selector: string): Promise<void> {
+  const locator = form.locator(selector);
+  if ((await locator.count()) === 0) return;
+  if (!(await locator.isVisible().catch(() => false))) return;
+  await waitForSelectOptions(locator);
+}
 
 const SECTION = "section4";
 
 export async function runSection4(ctx: FillContext): Promise<void> {
   const { page, form, config } = ctx;
   const data = ctx.applicant;
-
   await waitForSelectorVisible(
     form,
     '[id="txtemployerName"], [id="ddlIndustry"], input[name="empEmployerName"], app-select[name="industry"]'
@@ -25,7 +32,7 @@ export async function runSection4(ctx: FillContext): Promise<void> {
     ids: ["ddlIndustry"],
   }, data.industry);
 
-  await waitForSelectOptions(form.locator('[id="ddlOccupation"]'));
+  await waitForVisibleSelectOptions(form, '[id="ddlOccupation"]');
   await fillField(ctx, {
     name: "Occupation",
     section: SECTION,
@@ -36,7 +43,7 @@ export async function runSection4(ctx: FillContext): Promise<void> {
     ids: ["ddlOccupation"],
   }, data.occupation);
 
-  await waitForSelectOptions(form.locator('[id="ddlLevel"]'));
+  await waitForVisibleSelectOptions(form, '[id="ddlLevel"]');
   await fillField(ctx, {
     name: "Level",
     section: SECTION,

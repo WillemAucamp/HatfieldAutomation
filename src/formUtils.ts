@@ -268,10 +268,15 @@ export async function syncAddressFromPostal(
   fallback: string
 ): Promise<string> {
   const postal = await form
-    .locator(`[id$="${postalFieldIdSuffix}"]`)
-    .filter({ visible: true })
-    .first()
-    .inputValue()
+    .locator("body")
+    .evaluate((body, suffix) => {
+      const nodes = [...body.querySelectorAll(`[id$="${suffix}"]`)] as HTMLInputElement[];
+      const shown = nodes.find((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.width > 1 && rect.height > 1;
+      });
+      return (shown || nodes[0])?.value || "";
+    }, postalFieldIdSuffix)
     .catch(() => "");
   const suburb = postal.split(",")[0]?.trim();
   return suburb || normalizeAddressLine(fallback);
@@ -391,6 +396,7 @@ export async function waitForSelectOptions(
   locator: Locator,
   timeoutMs = 8000
 ): Promise<void> {
+  if ((await locator.count()) === 0) return;
   await locator.waitFor({ state: "visible", timeout: timeoutMs }).catch(() => undefined);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
