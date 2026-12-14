@@ -15,7 +15,10 @@ export async function runSection3(ctx: FillContext): Promise<void> {
   const { page, form, config } = ctx;
   const data = ctx.applicant;
 
-  await waitForSelectorVisible(form, '[id="txtClientFirstName"]');
+  await waitForSelectorVisible(
+    form,
+    '[id="txtClientFirstName"], input[name="ClientFirstName"], input[name="clientFirstName"], input[name="firstName"]'
+  );
   await screenshotSection(page, form, ctx.screenshotDir, SECTION, "before", config);
 
   await fillField(ctx, {
@@ -64,6 +67,26 @@ export async function runSection3(ctx: FillContext): Promise<void> {
 
   await fillInitials();
 
+  const modernIdNumber = form
+    .locator('[data-placeholder="ID/Passport Number"] input')
+    .filter({ visible: true })
+    .first();
+  if (await modernIdNumber.isVisible().catch(() => false)) {
+    const idType = form.locator("app-select:not([name])").first();
+    await idType.evaluate((el) => {
+      (el.querySelector("button.ds-select-trigger") as HTMLElement | null)?.click();
+    });
+    const rsa = form.getByRole("option", { name: /rsa|sa id|id document|identity/i }).first();
+    const option = (await rsa.isVisible({ timeout: 2000 }).catch(() => false))
+      ? rsa
+      : form.getByRole("option").nth(1);
+    await option.evaluate((el) => (el as HTMLElement).click());
+    await modernIdNumber.fill(data.idNumber);
+    await modernIdNumber.evaluate((el) => {
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  } else {
   // Name entry recreates identity controls with a new numeric prefix (71_IdType → 72_IdType).
   await waitForSelectorVisible(form, '[id$="_IdType"], [id$="_IdNumber"]');
 
@@ -86,6 +109,7 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     names: ["_IdNumber", "IdNumber"],
     ids: ["_IdNumber", "IdNumber"],
   }, data.idNumber);
+  }
 
   // Seriti often blanks Initials when identity controls recreate — fill again.
   await fillInitials();
@@ -162,7 +186,10 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     ids: ["clientPhysicalAddressTxtClientAddressLine1"],
   }, addressLine);
 
-  await waitForSelectorVisible(form, '[id*="txtClientPhysicalAddressDate"]');
+  await waitForSelectorVisible(
+    form,
+    '[id*="txtClientPhysicalAddressDate"], input[placeholder="DD MMM YYYY"]'
+  );
   await fillField(ctx, {
     name: "Date started living here",
     section: SECTION,
@@ -326,7 +353,7 @@ export async function runSection3(ctx: FillContext): Promise<void> {
     await clickNextAndWait(
       form,
       config,
-      '[id="txtemployerName"], [id="ddlIndustry"]',
+      '[id="txtemployerName"], [id="ddlIndustry"], input[name="empEmployerName"], app-select[name="industry"]',
       "Personal Information"
     );
   }

@@ -43,7 +43,7 @@ export async function waitForFinanceFormReady(
   timeoutMs = 25000
 ): Promise<"email" | "applicant-type"> {
   const deadline = Date.now() + timeoutMs;
-  const email = form.locator('[id="txtEmailAddress"]').first();
+  const email = form.locator('[id="txtEmailAddress"], input[name="emailAddress"]').first();
   const applicantLabel = form.locator("label").filter({ hasText: /Private Individual/i }).first();
   const applicantRadio = form.getByRole("radio", { name: /Private Individual/i }).first();
   let saw404At = 0;
@@ -250,8 +250,13 @@ export async function domClick(locator: Locator): Promise<void> {
 }
 
 export async function clickNext(form: FormScope, config: AppConfig): Promise<void> {
-  // Earlier wizard steps stay in the DOM. The current step's Next is the last visible one.
-  const next = form.locator("button:visible").filter({ hasText: /^next$/i }).last();
+  // Earlier wizard steps stay in the DOM. The current step's button is the last visible one.
+  // Seriti's first step says Continue; later steps say Next. `button:visible` does not
+  // match these controls inside the finance iframe, so use the accessible button role.
+  const next = form
+    .getByRole("button", { name: /^(next|continue)$/i })
+    .filter({ visible: true })
+    .last();
   await next.waitFor({ state: "visible", timeout: 15000 });
   await domClick(next);
 }
@@ -318,6 +323,17 @@ export async function fillRadioGroupsByAnswer(
     return seen;
   });
 
+  if (names.length === 0) {
+    const groups = form.locator(".tx-segmented.ch-answers").filter({ visible: true });
+    const count = await groups.count();
+    const end = Math.min(count, startGroupIndex + groupCount);
+    for (let i = startGroupIndex; i < end; i++) {
+      const button = groups.nth(i).getByRole("radio", { name: new RegExp(`^${answer}$`, "i") });
+      await domClick(button);
+    }
+    return;
+  }
+
   const answerIndex = answer.toLowerCase() === "yes" ? 0 : 1;
   const slice = names.slice(startGroupIndex, startGroupIndex + groupCount);
 
@@ -335,6 +351,19 @@ export async function fillSelectByVisibleText(
   fieldName = selectLocator
 ): Promise<void> {
   const select = form.locator(selectLocator).filter({ visible: true }).first();
+  if (!(await select.isVisible().catch(() => false))) {
+    const trigger = form.locator("button.ds-select-trigger").filter({ visible: true }).first();
+    if (await trigger.isVisible().catch(() => false)) {
+      await domClick(trigger);
+      const option = form
+        .getByRole("option", { name: new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") })
+        .first();
+      await option.waitFor({ state: "visible", timeout: 8000 });
+      await domClick(option);
+      console.log(`  [formUtils] Selected "${value}" from the salesperson list`);
+      return;
+    }
+  }
   await select.waitFor({ state: "visible", timeout: 15000 });
   await select.evaluate((el) => {
     (el as HTMLElement).scrollIntoView({ block: "center", inline: "nearest" });

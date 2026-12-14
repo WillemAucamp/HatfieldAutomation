@@ -9,7 +9,10 @@ export async function runSection4(ctx: FillContext): Promise<void> {
   const { page, form, config } = ctx;
   const data = ctx.applicant;
 
-  await waitForSelectorVisible(form, '[id="txtemployerName"], [id="ddlIndustry"]');
+  await waitForSelectorVisible(
+    form,
+    '[id="txtemployerName"], [id="ddlIndustry"], input[name="empEmployerName"], app-select[name="industry"]'
+  );
   await screenshotSection(page, form, ctx.screenshotDir, SECTION, "before", config);
 
   await fillField(ctx, {
@@ -112,7 +115,10 @@ export async function runSection4(ctx: FillContext): Promise<void> {
     ids: ["clientEmpAddressTxtClientAddressLine1"],
   }, workAddressLine);
 
-  await waitForSelectorVisible(form, 'input[id*="empAddressStartDate"]');
+  await waitForSelectorVisible(
+    form,
+    'input[id*="empAddressStartDate"], input[name="employerStartDate"], input[placeholder="DD MMM YYYY"]'
+  );
   await fillField(ctx, {
     name: "Employment start date",
     section: SECTION,
@@ -144,7 +150,7 @@ export async function runSection4(ctx: FillContext): Promise<void> {
     labels: ["Gross monthly", "Gross salary", "Gross income", "Basic salary"],
     role: "textbox",
     type: "text",
-    names: ["basicSalary"],
+    names: ["finBasicSalary", "basicSalary"],
     ids: ["txtBasicSalary"],
   }, data.grossMonthly);
 
@@ -154,7 +160,7 @@ export async function runSection4(ctx: FillContext): Promise<void> {
     labels: ["Nett salary", "Net salary", "Net income", "Take home"],
     role: "textbox",
     type: "text",
-    names: ["nettSalary"],
+    names: ["finPayslipNettSalary", "nettSalary"],
     ids: ["txtNettSalary"],
   }, data.nettSalary);
 
@@ -164,7 +170,7 @@ export async function runSection4(ctx: FillContext): Promise<void> {
     await clickNextAndWait(
       form,
       config,
-      '[id="txtTelephonePayment"], [id="ddlBank"]',
+      '[id="txtTelephonePayment"], [id="ddlBank"], [name="finTelephonePayments"], input[name="telephonePayments"], app-select[name="clientBank"]',
       "Work & Salary"
     );
   }

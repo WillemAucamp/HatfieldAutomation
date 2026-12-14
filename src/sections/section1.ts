@@ -26,9 +26,12 @@ export async function runSection1(ctx: FillContext): Promise<void> {
 
   if (start === "applicant-type") {
     const privateRadio = form.locator('input[type="radio"][value="PRIVATE"]').first();
-    const roleRadio = form.getByRole("radio", { name: /Private Individual/i }).first();
-    // getByText().first() resolves to a hidden span inside the label and times out
-    // (SECTION0_TIMEOUT) even when the applicant-type step is on screen.
+    // The card is a button[role=radio]. Its label span is width 0, so getByText().first()
+    // waits on that hidden span (SECTION0_TIMEOUT) even though the card is on screen.
+    const roleRadio = form
+      .getByRole("radio", { name: /Private Individual/i })
+      .filter({ visible: true })
+      .first();
     const visibleLabel = form
       .locator("label")
       .filter({ hasText: /Private Individual/i })
@@ -49,10 +52,15 @@ export async function runSection1(ctx: FillContext): Promise<void> {
     }
 
     if (!config.dryRun) {
-      await clickNextAndWait(form, config, '[id="txtEmailAddress"]', "Applicant type");
+      await clickNextAndWait(
+        form,
+        config,
+        '[id="txtEmailAddress"], input[name="emailAddress"]',
+        "Applicant type"
+      );
     }
   } else if (!config.dryRun) {
-    await waitForSelectorVisible(form, '[id="txtEmailAddress"]');
+    await waitForSelectorVisible(form, '[id="txtEmailAddress"], input[name="emailAddress"]');
   }
 
   await screenshotSection(page, form, ctx.screenshotDir, `${SECTION}-step2`, "before", config);

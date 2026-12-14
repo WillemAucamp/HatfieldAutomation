@@ -1,5 +1,5 @@
 import type { FillContext } from "../fieldResolver.js";
-import { clickNext, domClick, screenshotSection, waitForVisibleButton } from "../formUtils.js";
+import { clickNext, domClick, screenshotSection } from "../formUtils.js";
 import { parseReferenceNumber } from "../reference.js";
 
 const SECTION = "section6";
@@ -7,10 +7,9 @@ const SECTION = "section6";
 export async function runSection6(ctx: FillContext): Promise<string> {
   const { page, form, config } = ctx;
 
-  await waitForVisibleButton(form, /^finish$/i, 20000);
+  const finish = form.getByRole("button", { name: /finish/i }).filter({ visible: true }).last();
+  await finish.waitFor({ state: "visible", timeout: 20000 });
   await screenshotSection(page, form, ctx.screenshotDir, SECTION, "before", config);
-  const finish = form.locator("button").filter({ hasText: /^finish$/i }).filter({ visible: true }).first();
-  await finish.waitFor({ state: "visible", timeout: 15000 });
   await domClick(finish);
   console.log("  [section6] Clicked FINISH");
 

@@ -2,6 +2,7 @@ import Fuse from "fuse.js";
 import type { Frame, Locator, Page } from "playwright";
 import type { ApplicantRecord, AppConfig, FieldStrategy, FieldWarning } from "./types.js";
 import { matchSelectOption, type FormScope } from "./formUtils.js";
+import { pickSelectOption } from "./selectMatch.js";
 import { formatDateForForm, postalSearchNeedles, restorePostalCode, valuesMatch } from "./transforms.js";
 import { createWarning } from "./logger.js";
 import { randomDelay } from "./utils.js";
@@ -293,6 +294,80 @@ async function selectDropdownByText(
   fieldName: string,
   fallbackToFirst = false
 ): Promise<void> {
+  const choiceClicked = await locator
+    .evaluate((el, answer) => {
+      const start = el as HTMLElement;
+      const host =
+        start.tagName.toLowerCase() === "app-choice"
+          ? start
+          : (start.closest("app-choice") as HTMLElement | null);
+      if (!host) return false;
+      const buttons = [...host.querySelectorAll("button")];
+      const match = buttons.find((button) =>
+        new RegExp(`^${answer}$`, "i").test((button.textContent || "").trim())
+      );
+      (match || buttons[buttons.length - 1])?.click();
+      return true;
+    }, value)
+    .catch(() => false);
+  if (choiceClicked) {
+    console.log(`  [fieldResolver] Selected "${value}" for ${fieldName}`);
+    return;
+  }
+
+  const customOpened = await locator
+    .evaluate((el) => {
+      const host = el as HTMLElement;
+      const button = host.querySelector("button.ds-select-trigger") as HTMLElement | null;
+      if (!button) return false;
+      button.click();
+      return true;
+    })
+    .catch(() => false);
+  if (customOpened) {
+    const deadline = Date.now() + 8000;
+    let texts: string[] = [];
+    while (Date.now() < deadline && texts.length === 0) {
+      texts = await form
+        .locator("[role='option']")
+        .filter({ visible: true })
+        .allInnerTexts()
+        .then((items) => items.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean))
+        .catch(() => [] as string[]);
+      if (texts.length === 0) await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const cheque = /cheque|current/i.test(value)
+      ? texts.find((text) => /cheque|current/i.test(text))
+      : undefined;
+    const match = cheque
+      ? { value: cheque, text: cheque }
+      : pickSelectOption(
+          texts.map((text) => ({ value: text, text })),
+          value
+        );
+    const label = match?.text || (fallbackToFirst ? texts.find((text) => !/^none$/i.test(text)) : undefined);
+    if (!label) {
+      throw new Error(
+        `No option matching "${value}" in ${fieldName}.${
+          texts.length ? ` Available: ${texts.slice(0, 8).join(" | ")}.` : ""
+        }`
+      );
+    }
+    const option = form
+      .locator("[role='option']")
+      .filter({ visible: true, hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") })
+      .first();
+    const picked = ((await option.innerText().catch(() => value)) || value).replace(/\s+/g, " ").trim();
+    await option.evaluate((el) => {
+      const node = el as HTMLElement;
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    });
+    console.log(`  [fieldResolver] Selected "${picked}" for ${fieldName}`);
+    return;
+  }
+
   await locator.waitFor({ state: "visible", timeout: 15000 });
   const tag = await locator.evaluate((el) => el.tagName.toLowerCase());
 
@@ -396,6 +471,9 @@ async function resolveDateLocator(
   target: FieldTarget,
   fallback: Locator
 ): Promise<Locator> {
+  const modernDate = form.locator('input[placeholder="DD MMM YYYY"]').filter({ visible: true }).first();
+  if (await modernDate.isVisible().catch(() => false)) return modernDate;
+
   const idHint = target.ids?.[0];
   if (idHint) {
     const inputById = form.locator(`input[id*="${idHint}"]`).filter({ visible: true });
@@ -450,28 +528,50 @@ async function fillPostalCode(
   addressHint = "",
   provinceHint = ""
 ): Promise<void> {
-  await locator.waitFor({ state: "visible", timeout: 15000 });
-  await scrollTo(locator);
+  let target = locator;
+  const box = await locator.boundingBox().catch(() => null);
+  if (!box || box.width < 8) {
+    const search = form.locator('input[placeholder="Type here to start search"]').filter({ visible: true }).first();
+    if (await search.isVisible().catch(() => false)) target = search;
+  }
+  await target.waitFor({ state: "visible", timeout: 15000 });
+  await scrollTo(target);
 
   const expectedCode = restorePostalCode(value);
   const needles = postalSearchNeedles(value, addressHint, provinceHint);
   const codeDigits = expectedCode.replace(/\D/g, "");
 
   for (const needle of needles) {
-    await typeInto(locator, needle);
+    await typeInto(target, needle);
     await randomDelay(config);
 
-    const row = form
+    const legacyRow = form
       .locator(".angucomplete-holder")
-      .filter({ has: locator })
+      .filter({ has: target })
       .locator(".angucomplete-row")
       .first();
+    const listId = await target.getAttribute("aria-controls").catch(() => "");
+    const modernRow = listId
+      ? form.locator(`[id="${listId}"] li, [id="${listId}"] [role="option"]`).first()
+      : form.locator('[id^="ac-list"] li').first();
+    const row = (await legacyRow.count().catch(() => 0)) > 0 ? legacyRow : modernRow;
     try {
-      await row.waitFor({ state: "visible", timeout: 8000 });
-      await row.evaluate((el) => (el as HTMLElement).click());
+      await row.waitFor({ state: "attached", timeout: 8000 });
+      await row.evaluate((el) => {
+        const node = el as HTMLElement;
+        for (const type of ["mousedown", "mouseup", "click"]) {
+          node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+        }
+      });
       await randomDelay(config);
-      const selected = (await locator.inputValue().catch(() => "")).replace(/\D/g, "");
+      const raw = (await target.inputValue().catch(() => "")).trim();
+      const selected = raw.replace(/\D/g, "");
       const codeNeedle = needle === expectedCode || needle.startsWith(`${expectedCode} `);
+      // Typing the code alone leaves it in the box. A real pick adds the suburb.
+      if (raw.replace(/\s/g, "") === codeDigits) {
+        console.log(`  [fieldResolver] Postal "${needle}" stayed as the bare code — trying next term`);
+        continue;
+      }
       if (selected.length >= 4 && (selected.includes(codeDigits) || !codeNeedle)) {
         if (!selected.includes(codeDigits) && !codeNeedle) {
           console.log(
