@@ -1,6 +1,6 @@
 import type { FillContext } from "../fieldResolver.js";
 import { fillField } from "../fieldResolver.js";
-import { clickNextAndWait, screenshotSection, waitForSelectorVisible } from "../formUtils.js";
+import { clickNextAndWait, domClick, screenshotSection, waitForSelectorVisible } from "../formUtils.js";
 
 const SECTION = "section2";
 
@@ -8,9 +8,25 @@ export async function runSection2(ctx: FillContext): Promise<void> {
   const { page, form, config } = ctx;
   const data = ctx.applicant;
 
-  await waitForSelectorVisible(form, '[id="ddlcarChoiceInd"], [id="txtVehicleMaxPriceRange"]');
+  const legacyVehicle = form
+    .locator('[id="ddlcarChoiceInd"], [id="txtVehicleMaxPriceRange"]')
+    .filter({ visible: true });
+  const legacyReady = await legacyVehicle.first().isVisible().catch(() => false);
+  if (legacyReady) {
+    await waitForSelectorVisible(form, '[id="ddlcarChoiceInd"], [id="txtVehicleMaxPriceRange"]');
+  } else {
+    const looking = form.getByRole("radio", { name: /still looking/i }).filter({ visible: true }).first();
+    await looking.waitFor({ state: "visible", timeout: 15000 });
+    await domClick(looking);
+    await form
+      .locator('input[name="VehicleMaxPriceRange"]')
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: "visible", timeout: 15000 });
+  }
   await screenshotSection(page, form, ctx.screenshotDir, SECTION, "before", config);
 
+  if (legacyReady) {
   await fillField(ctx, {
     name: "Know which vehicle you want",
     section: SECTION,
@@ -19,6 +35,7 @@ export async function runSection2(ctx: FillContext): Promise<void> {
     names: ["carChoiceInd"],
     ids: ["ddlcarChoiceInd"],
   }, "No", { fallbackToFirst: true });
+  }
 
   // Seriti requires a numeric max price; Form often omits it. Standing default unblocks Next.
   const maxPrice = String(data.maxPrice || "").trim() || "350000";
@@ -33,6 +50,7 @@ export async function runSection2(ctx: FillContext): Promise<void> {
     ids: ["txtVehicleMaxPriceRange"],
   }, maxPrice);
 
+  if (legacyReady) {
   await fillField(ctx, {
     name: "Payment day",
     section: SECTION,
@@ -41,6 +59,13 @@ export async function runSection2(ctx: FillContext): Promise<void> {
     names: ["PaymentDay"],
     ids: ["ddlPaymentDay"],
   }, "25", { fallbackToFirst: true });
+  } else {
+    const day = form.locator("button.ds-select-trigger").filter({ visible: true }).last();
+    await domClick(day);
+    const option = form.getByRole("option", { name: /^25$/ }).first();
+    await option.waitFor({ state: "visible", timeout: 8000 });
+    await domClick(option);
+  }
 
   await screenshotSection(page, form, ctx.screenshotDir, SECTION, "after", config);
 
@@ -48,7 +73,7 @@ export async function runSection2(ctx: FillContext): Promise<void> {
     await clickNextAndWait(
       form,
       config,
-      '[id="txtClientFirstName"]',
+      '[id="txtClientFirstName"], input[name="ClientFirstName"], input[name="clientFirstName"], input[name="firstName"]',
       "Deal Information"
     );
   }

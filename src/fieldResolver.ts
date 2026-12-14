@@ -293,6 +293,58 @@ async function selectDropdownByText(
   fieldName: string,
   fallbackToFirst = false
 ): Promise<void> {
+  const choiceClicked = await locator
+    .evaluate((el, answer) => {
+      const host = el as HTMLElement;
+      if (host.tagName.toLowerCase() !== "app-choice") return false;
+      const buttons = [...host.querySelectorAll("button")];
+      const match = buttons.find((button) =>
+        new RegExp(`^${answer}$`, "i").test((button.textContent || "").trim())
+      );
+      (match || buttons[buttons.length - 1])?.click();
+      return true;
+    }, value)
+    .catch(() => false);
+  if (choiceClicked) {
+    console.log(`  [fieldResolver] Selected "${value}" for ${fieldName}`);
+    return;
+  }
+
+  const customOpened = await locator
+    .evaluate((el) => {
+      const host = el as HTMLElement;
+      const button = host.querySelector("button.ds-select-trigger") as HTMLElement | null;
+      if (!button) return false;
+      button.click();
+      return true;
+    })
+    .catch(() => false);
+  if (customOpened) {
+    const pattern = new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    let option = form.getByRole("option", { name: pattern }).first();
+    try {
+      await option.waitFor({ state: "attached", timeout: 8000 });
+    } catch {
+      const available = await form
+        .getByRole("option")
+        .allInnerTexts()
+        .then((texts) => texts.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8))
+        .catch(() => [] as string[]);
+      if (!fallbackToFirst) {
+        throw new Error(
+          `No option matching "${value}" in ${fieldName}.${
+            available.length ? ` Available: ${available.join(" | ")}.` : ""
+          }`
+        );
+      }
+      option = form.getByRole("option").nth(1);
+    }
+    const picked = ((await option.innerText().catch(() => value)) || value).replace(/\s+/g, " ").trim();
+    await option.evaluate((el) => (el as HTMLElement).click());
+    console.log(`  [fieldResolver] Selected "${picked}" for ${fieldName}`);
+    return;
+  }
+
   await locator.waitFor({ state: "visible", timeout: 15000 });
   const tag = await locator.evaluate((el) => el.tagName.toLowerCase());
 
@@ -396,6 +448,9 @@ async function resolveDateLocator(
   target: FieldTarget,
   fallback: Locator
 ): Promise<Locator> {
+  const modernDate = form.locator('input[placeholder="DD MMM YYYY"]').filter({ visible: true }).first();
+  if (await modernDate.isVisible().catch(() => false)) return modernDate;
+
   const idHint = target.ids?.[0];
   if (idHint) {
     const inputById = form.locator(`input[id*="${idHint}"]`).filter({ visible: true });
@@ -450,27 +505,35 @@ async function fillPostalCode(
   addressHint = "",
   provinceHint = ""
 ): Promise<void> {
-  await locator.waitFor({ state: "visible", timeout: 15000 });
-  await scrollTo(locator);
+  let target = locator;
+  const box = await locator.boundingBox().catch(() => null);
+  if (!box || box.width < 8) {
+    const search = form.locator('input[placeholder="Type here to start search"]').filter({ visible: true }).first();
+    if (await search.isVisible().catch(() => false)) target = search;
+  }
+  await target.waitFor({ state: "visible", timeout: 15000 });
+  await scrollTo(target);
 
   const expectedCode = restorePostalCode(value);
   const needles = postalSearchNeedles(value, addressHint, provinceHint);
   const codeDigits = expectedCode.replace(/\D/g, "");
 
   for (const needle of needles) {
-    await typeInto(locator, needle);
+    await typeInto(target, needle);
     await randomDelay(config);
 
-    const row = form
+    const legacyRow = form
       .locator(".angucomplete-holder")
-      .filter({ has: locator })
+      .filter({ has: target })
       .locator(".angucomplete-row")
       .first();
+    const modernRow = form.getByRole("option").filter({ hasText: new RegExp(codeDigits) }).first();
+    const row = (await legacyRow.count().catch(() => 0)) > 0 ? legacyRow : modernRow;
     try {
       await row.waitFor({ state: "visible", timeout: 8000 });
       await row.evaluate((el) => (el as HTMLElement).click());
       await randomDelay(config);
-      const selected = (await locator.inputValue().catch(() => "")).replace(/\D/g, "");
+      const selected = (await target.inputValue().catch(() => "")).replace(/\D/g, "");
       const codeNeedle = needle === expectedCode || needle.startsWith(`${expectedCode} `);
       if (selected.length >= 4 && (selected.includes(codeDigits) || !codeNeedle)) {
         if (!selected.includes(codeDigits) && !codeNeedle) {
