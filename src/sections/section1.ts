@@ -26,14 +26,25 @@ export async function runSection1(ctx: FillContext): Promise<void> {
 
   if (start === "applicant-type") {
     const privateRadio = form.locator('input[type="radio"][value="PRIVATE"]').first();
-    const alreadyPrivate = await privateRadio.isChecked().catch(() => false);
+    const roleRadio = form.getByRole("radio", { name: /Private Individual/i }).first();
+    // getByText().first() resolves to a hidden span inside the label and times out
+    // (SECTION0_TIMEOUT) even when the applicant-type step is on screen.
+    const visibleLabel = form
+      .locator("label")
+      .filter({ hasText: /Private Individual/i })
+      .filter({ visible: true })
+      .first();
+    const alreadyPrivate =
+      (await privateRadio.isChecked().catch(() => false)) ||
+      (await roleRadio.isChecked().catch(() => false));
     if (!alreadyPrivate) {
-      if ((await privateRadio.count().catch(() => 0)) > 0) {
+      if (await visibleLabel.isVisible().catch(() => false)) {
+        await domClick(visibleLabel);
+      } else if ((await privateRadio.count().catch(() => 0)) > 0) {
         await domClick(privateRadio);
       } else {
-        const label = form.getByText(/private individual/i).first();
-        await label.waitFor({ state: "visible", timeout: 8000 });
-        await domClick(label);
+        await roleRadio.waitFor({ state: "visible", timeout: 8000 });
+        await domClick(roleRadio);
       }
     }
 
